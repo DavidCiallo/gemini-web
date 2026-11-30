@@ -310,7 +310,8 @@ function pgSnapshot() {
   const last = responses[responses.length - 1];
   return {
     n: responses.length,
-    busy: !!document.querySelector('button[aria-label*="Stop" i]'),
+    // 「停止」按钮在就是还在生成；中文界面的 aria-label 是「停止」，只认 Stop 会把长回答当成品截断
+    busy: !!document.querySelector('button[aria-label*="Stop" i], button[aria-label*="停止"]'),
     text: last ? md(last) : "",
   };
 }
