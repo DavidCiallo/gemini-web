@@ -1,0 +1,15 @@
+services:
+  gemini-web:
+    build: .
+    ports:
+      - "8095:8095" # OpenAI 兼容接口
+      - "6080:6080" # noVNC，用来做一次人工登录
+    volumes:
+      - gemini-profile:/data
+    environment:
+      GEMINI_MODEL: neon
+      TIMEOUT_MS: "300000"
+    restart: unless-stopped
+
+volumes:
+  gemini-profile:
