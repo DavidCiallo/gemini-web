@@ -593,7 +593,8 @@ try {
     await ensureChrome();
     const tab = await geminiTab();
     const p = await attach(tab);
-    await ready(p);
+    // 容器里第一次跑必然还没登录：服务照常起，登录走 noVNC，由请求去报「没登录」
+    await ready(p).catch((e) => log(e.message + "；服务照常启动，登录后再发请求即可"));
     p.close();
     startServer();
   } else {
