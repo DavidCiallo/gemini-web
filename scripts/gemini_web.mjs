@@ -379,51 +379,79 @@ async function typeAndSend(p, text) {
   }
 }
 
+// 网页版偶尔不回话：连续 30 秒没有任何新内容就刷新页面重发，最多重试 3 次。
+const STALL_MS = 30_000;
+const MAX_RETRIES = 3;
+
+async function sendOnce(p, prompt) {
+  // 换新会话，避免把上一轮的上下文带进来
+  const stale = await p.evalJs(`!/^https:\\/\\/gemini\\.google\\.com\\/app\\/?$/.test(location.href)`);
+  if (stale) {
+    await p.c.send("Page.navigate", { url: "https://gemini.google.com/app" });
+    await sleep(2500);
+    await ready(p);
+  }
+  await ensureModel(p);
+
+  const before = (await p.evalJs(inject(pgSnapshot))).n;
+  await typeAndSend(p, prompt);
+
+  // 确认真的发出去了：输入框清空，或者新回答出现
+  const t0 = Date.now();
+  for (;;) {
+    await sleep(400);
+    const s = await p.evalJs(inject(pgSnapshot));
+    if (s.n > before || (await p.evalJs(editorLen)) === 0) break;
+    if (Date.now() - t0 > 15000) throw new Error("点了发送但 Gemini 没反应");
+  }
+
+  let last = "",
+    stable = 0,
+    lastChange = Date.now();
+  const t1 = Date.now();
+  for (;;) {
+    await sleep(500);
+    const s = await p.evalJs(inject(pgSnapshot));
+    if (Date.now() - t1 > CFG.timeoutMs) {
+      const tail = await p.evalJs(`document.body.innerText.slice(-800)`);
+      throw new Error(`等回答超时。页面尾部：\n${tail}`);
+    }
+    if (s.n <= before || !s.text) {
+      if (Date.now() - lastChange > STALL_MS) {
+        const err = new Error(`超过 ${STALL_MS / 1000} 秒没有新内容`);
+        err.stalled = true;
+        throw err;
+      }
+      continue;
+    }
+    if (s.text === last && !s.busy) {
+      if (++stable >= 2) {
+        await deleteChat(p);
+        return s.text;
+      }
+    } else {
+      stable = 0;
+      if (s.text !== last) lastChange = Date.now();
+    }
+    last = s.text;
+  }
+}
+
 async function askOnce(prompt) {
   await ensureChrome();
   const tab = await geminiTab();
   const p = await attach(tab);
   try {
-    await ready(p);
-    // 换新会话，避免把上一轮的上下文带进来
-    const stale = await p.evalJs(`!/^https:\\/\\/gemini\\.google\\.com\\/app\\/?$/.test(location.href)`);
-    if (stale) {
-      await p.c.send("Page.navigate", { url: "https://gemini.google.com/app" });
-      await sleep(2500);
-      await ready(p);
-    }
-    await ensureModel(p);
-
-    const before = (await p.evalJs(inject(pgSnapshot))).n;
-    await typeAndSend(p, prompt);
-
-    // 确认真的发出去了：输入框清空，或者新回答出现
-    const t0 = Date.now();
-    for (;;) {
-      await sleep(400);
-      const s = await p.evalJs(inject(pgSnapshot));
-      if (s.n > before || (await p.evalJs(editorLen)) === 0) break;
-      if (Date.now() - t0 > 15000) throw new Error("点了发送但 Gemini 没反应");
-    }
-
-    let last = "",
-      stable = 0;
-    const t1 = Date.now();
-    for (;;) {
-      await sleep(500);
-      const s = await p.evalJs(inject(pgSnapshot));
-      if (Date.now() - t1 > CFG.timeoutMs) {
-        const tail = await p.evalJs(`document.body.innerText.slice(-800)`);
-        throw new Error(`等回答超时。页面尾部：\n${tail}`);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await ready(p);
+        return await sendOnce(p, prompt);
+      } catch (e) {
+        if (!e.stalled || attempt >= MAX_RETRIES) throw e;
+        log(`${e.message}，刷新页面重发（第 ${attempt + 1}/${MAX_RETRIES} 次）`);
+        await p.c.send("Page.navigate", { url: "https://gemini.google.com/app" });
+        await sleep(2500);
       }
-      if (s.n <= before || !s.text) continue;
-      if (s.text === last && !s.busy) {
-        if (++stable >= 2) {
-          await deleteChat(p);
-          return s.text;
-        }
-      } else stable = 0;
-      last = s.text;
     }
   } finally {
     p.close();
