@@ -214,6 +214,18 @@ function pgClickMode(name) {
 
 const modeIs = async (p) => new RegExp(CFG.model, "i").test(await p.evalJs(inject(pgModeLabel)));
 
+// 按钮标签会滞后：菜单里已经勾上 Neon，标签仍写着上一个模型。以菜单项的 aria-checked 为准，
+// 弹层收起时读不到，就打开一次再读（typeAndSend 会先按 Esc 关掉残留弹层）。
+const checkedMode = `[...document.querySelectorAll('gem-menu-item[role="menuitemradio"][aria-checked="true"]')].map((e) => e.innerText || "").join(" ")`;
+
+async function currentMode(p) {
+  const label = await p.evalJs(inject(pgModeLabel));
+  if (new RegExp(CFG.model, "i").test(label)) return label;
+  await p.evalJs(inject(pgOpenMode));
+  await sleep(600);
+  return (await p.evalJs(checkedMode)) || label;
+}
+
 async function ensureModel(p) {
   if (await modeIs(p)) return;
   // 弹层要等它自己渲染出来，刚导航完点开常常是空的，所以多试几次
@@ -232,9 +244,9 @@ async function ensureModel(p) {
     const clicked = await p.evalJs(`(${pgClickMode.toString()})(${JSON.stringify(CFG.model)})`);
     if (clicked !== "clicked") continue;
     await sleep(1200);
-    const now = await p.evalJs(inject(pgModeLabel));
+    const now = await currentMode(p);
     if (new RegExp(CFG.model, "i").test(now)) return log(`模型已锁定：${now}`);
-    throw new Error(`切到 ${CFG.model} 失败，当前是「${now}」`);
+    log(`切到 ${CFG.model} 失败，当前是「${now}」，重试`);
   }
   throw new Error(`模型列表里没有 ${CFG.model}`);
 }

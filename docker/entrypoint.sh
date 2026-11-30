@@ -17,6 +17,12 @@ DISPLAY=:0 "$CHROME_PATH" \
   --no-first-run --no-default-browser-check --window-size=1400,1000 \
   $CHROME_EXTRA_FLAGS https://gemini.google.com/app &
 
+# 等 CDP 真的就绪再交给 serve：抢在它前面起，serve 会以为没浏览器、自己再起一个来抢同一个 profile
+for i in $(seq 1 60); do
+  node -e 'fetch("http://127.0.0.1:"+process.env.CDP_PORT+"/json/version").then(()=>process.exit(0)).catch(()=>process.exit(1))' && break
+  sleep 1
+done
+
 # 没登录时 serve 会退出；VNC 一直开着，登完最多等 30 秒自动接上
 while true; do
   node /app/gemini_web.mjs --serve || true
