@@ -3,6 +3,8 @@
 # 浏览器由这里起、serve 只复用它：登录和服务是同一个实例，不需要交接 profile。
 set -e
 
+# 容器重启（而非重建）时 /tmp 里留着上一次的 X 锁，Xvfb 会以为 display 0 被占用直接退出
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
 Xvfb :0 -screen 0 1400x1000x24 -nolisten tcp &
 sleep 1
 
